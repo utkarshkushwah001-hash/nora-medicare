@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Nora Health</title>
+<meta name="description" content="An educational health chatbot and prescription reader.">
+<link rel="stylesheet" href="style.css">
+<script defer src="engine.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="bar">
+    <a class="brand" href="#chat"><span class="brand-mark" data-icon="cross"></span><span>Nora <b>Health</b></span></a>
+    <button class="urgent" id="help" type="button"><span data-icon="alert"></span>Urgent help</button>
+  </div>
+</header>
+<main class="shell">
+  <nav class="nav" aria-label="Workspace">
+    <div class="tabs">
+      <a href="#chat" id="tab-chat" aria-current="page"><span data-icon="chat"></span>Care chat</a>
+      <a href="#prescription" id="tab-prescription"><span data-icon="file"></span>Prescription reader</a>
+    </div>
+    <button id="reset" class="text-button" type="button"><span data-icon="plus"></span>New chat</button>
+  </nav>
+  <div class="layout">
+    <section class="workspace" id="chat" aria-label="Care chat">
+      <div class="welcome" id="welcome">
+        <div class="welcome-mark" data-icon="pulse"></div>
+        <h1>How are you feeling?</h1>
+        <p>Tell Nora what’s going on, or start with a question below.</p>
+        <div class="prompts" aria-label="Example messages">
+          <button type="button" data-prompt="I have a mild cough and a runny nose."><span data-icon="pulse"></span>I feel unwell</button>
+          <button type="button" data-prompt="I’ve been feeling low lately."><span data-icon="heart"></span>I’m feeling low</button>
+          <button type="button" data-prompt="What is cetirizine used for?"><span data-icon="pill"></span>Explain a medicine</button>
+        </div>
+      </div>
+      <div id="messages" class="messages" role="log" aria-label="Conversation" aria-live="polite" hidden></div>
+      <form id="chat-form" class="composer">
+        <label for="message" class="sr-only">Message Nora</label>
+        <textarea id="message" maxlength="2000" rows="2" placeholder="Describe a symptom or enter a medicine name…"></textarea>
+        <div class="composer-actions">
+          <a href="#prescription" class="text-button"><span data-icon="clip"></span>Read a prescription</a>
+          <button type="submit" class="primary">Send <span data-icon="send"></span></button>
+        </div>
+      </form>
+    </section>
+    <section class="workspace reader" id="prescription" aria-labelledby="rx-title" hidden>
+      <div class="reader-header"><span class="welcome-mark" data-icon="file"></span><div><h1 id="rx-title">Prescription reader</h1><p>Upload a clear photo or paste the text to look up medicines.</p></div></div>
+      <div class="drop" id="drop">
+        <span data-icon="upload"></span>
+        <label for="photo">Choose a prescription image</label>
+        <input id="photo" type="file" accept="image/png,image/jpeg,image/webp">
+        <p>PNG, JPG or WebP, up to 10 MB</p>
+        <button type="button" class="text-button" id="sample-image">Try a sample image</button>
+        <p id="ocr-status" role="status"></p>
+      </div>
+      <div id="image-container"></div>
+      <form id="rx-form">
+        <div class="field-head"><label for="rx-text">Prescription text</label><button type="button" class="text-button" id="sample">Load sample</button></div>
+        <textarea id="rx-text" rows="5" maxlength="8000" placeholder="Paste your prescription text here…"></textarea>
+        <p class="hint">Check the extracted names against the original. Handwriting and photo quality can cause reading errors.</p>
+        <div class="rx-actions"><button class="primary" type="submit" id="rx-submit">Explain medicines</button><button class="text-button" id="rx-clear" type="button">Clear</button></div>
+      </form>
+      <div id="rx-result" class="rx-result" aria-live="polite" hidden></div>
+    </section>
+    <aside aria-label="Guidance" class="aside">
+      <section class="aside-intro">
+        <span class="side-mark" data-icon="shield"></span>
+        <h2>Health information</h2>
+        <p>Nora explains medicines and suggests general next steps. A clinician or pharmacist can assess your symptoms and confirm prescriptions.</p>
+      </section>
+      <section class="aside-section">
+        <h2>What you can do</h2>
+        <a href="#prescription"><span data-icon="file"></span><span><b>Read a prescription</b><small>Review the recognized text first</small></span></a>
+        <a href="#chat" id="medicine-shortcut"><span data-icon="pill"></span><span><b>Look up a medicine</b><small>See common uses and precautions</small></span></a>
+        <button type="button" id="side-help"><span data-icon="alert"></span><span><b>Emergency signs</b></span></button>
+      </section>
+      <p class="privacy"><span data-icon="lock"></span>Chats and images stay in this browser session.</p>
+    </aside>
+  </div>
+  <footer><span>Nora Health · PBL demo</span><button id="sources" type="button" class="text-button">Sources and limitations</button></footer>
+</main>
+<dialog id="dialog"><div id="dialog-content"></div><form method="dialog"><button class="primary">Close</button></form></dialog>
+<noscript><p>Enable JavaScript to use care chat and the prescription reader. For a medical emergency, call your local emergency number.</p></noscript>
+</body>
+</html>

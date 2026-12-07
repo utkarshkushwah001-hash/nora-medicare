@@ -1,0 +1,15 @@
+@echo off
+where py >nul 2>&1
+if not errorlevel 1 (
+  py -3 "%~dp0start.py"
+  if errorlevel 1 pause
+  exit /b
+)
+where python >nul 2>&1
+if not errorlevel 1 (
+  python "%~dp0start.py"
+  if errorlevel 1 pause
+  exit /b
+)
+echo Nora Health needs Python 3. Install Python, then open this file again.
+pause
