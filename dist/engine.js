@@ -39,13 +39,14 @@
     return meds.filter(med => med.aliases.some(alias => new RegExp("\\b" + alias + "\\b").test(input)));
   }
 
-  function reply(title, body, links = [], type = "general", followUp = null) {
-    return {title, body, links, type, followUp};
+  function reply(title, body, links = [], type = "general", followUp = null, question = "") {
+    return {title, body, links, type, followUp, question};
   }
 
   function escalation(text) {
     const explicitlyAbsent = /\b(?:no|without|(?:don't|do not) have) (?:any )?(?:chest pain|chest pressure|shortness of breath|trouble breathing|difficulty breathing|heavy bleeding)(?:(?:,\s*(?:and |or )?| (?:and|or) )(?:chest pain|chest pressure|shortness of breath|trouble breathing|difficulty breathing|heavy bleeding))*\b/g;
-    const input = normalize(text).replace(explicitlyAbsent, "");
+    const input = normalize(text).replace(explicitlyAbsent, "")
+      .replace(/\b(?:not|never) (?:getting worse|worsening)\b/g, "");
     if (/\b(?:kill myself|end my life|want to die|wish i (?:was|were) dead|can't go on(?: living)?|rather be dead|suicid(?:e|al)|self[ -]?harm|hurt myself|harm myself|life (?:isn't|is not) worth living|no reason to live|better off dead)\b/.test(input)) {
       return reply("Get immediate support", "I’m glad you told me. If you might act on these thoughts or have already harmed yourself, call your local emergency number now. If you can, tell someone you trust and ask them to stay with you. If you’re safe right now, contact a mental health professional or a local urgent mental health service for support today.", [sources.crisis], "emergency");
     }
@@ -61,51 +62,150 @@
     return null;
   }
 
+  const durationPattern = /\b(?:(?:\d+|one|two|three|four|five|six|seven|a few|few|a couple|couple|several|a|an|many)\s*(?:of\s+)?(?:hour|day|week|month|year)s?|yesterday|last (?:night|week|month)|since (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|(?:this|since this) morning|today|a while)\b/;
+  const moodPattern = /\b(?:feel(?:ing)? (?:(?:really|very|so|a bit) )?(?:low|down|sad|lonely|overwhelmed|hopeless|empty|worthless|depressed)|sadness|depression|low mood|been (?:sad|down|lonely|depressed|overwhelmed)|i(?:'m| am) (?:sad|lonely|depressed|overwhelmed)|(?:don't|do not) feel like myself)\b/;
+  const moodImpact = /\b(sleep(?:ing)?|appetite|eating|concentrat(?:e|ing|ion)|get out of bed|school|work|daily life)\b/;
+  const clinicianSupport = "If it’s been about two weeks or longer, or it’s already hard to cope or affecting daily life, reaching out to a clinician or counsellor is a good next step.";
+
+  const symptomTopics = [
+    {
+      id: "headache", pattern: /\bheadaches?\b/, name: "the headache",
+      title: "General care for a headache", source: sources.headache,
+      opening: "Headaches can make it hard to get through the day. If this one is mild, try drinking water and eating something if you’ve skipped a meal.",
+      guidance: "Talk to a clinician if it keeps coming back, doesn’t settle, or gets worse. If it starts suddenly and is extremely painful, get emergency help."
+    },
+    {
+      id: "stomach", pattern: /\b(?:diarrh(?:oe|e)a|vomit(?:ing|ed)?|throwing up)\b/, name: "the stomach symptoms",
+      title: "General care for vomiting or diarrhoea", source: sources.stomach,
+      opening: "That sounds uncomfortable. If the symptoms are mild and you can drink, try taking small sips of fluids often.",
+      guidance: "Get medical advice promptly if you’re unable to keep fluids down, are peeing much less than usual, or notice blood in your stool. If you vomit blood, seek emergency help."
+    },
+    {
+      id: "cold", pattern: /\b(?:runny nose|stuffy nose|blocked nose|sneez(?:e|ing)|sore throat|mild cough|common cold)\b/, name: "the cold-like symptoms",
+      title: "General care for mild cold-like symptoms", source: sources.cold,
+      opening: "That sounds uncomfortable. If your symptoms are mild, getting some rest and drinking fluids may help you feel better.",
+      guidance: "Talk to a clinician if things get worse, a fever lasts more than four days, or the symptoms go more than ten days without improving. Ask sooner if you’re at higher risk from respiratory infections."
+    },
+    {
+      id: "fever", pattern: /\b(?:fever|high temperature)\b/, name: "the fever",
+      title: "General care for fever in adults", source: sources.fever,
+      opening: "Feeling feverish can be draining. For an adult, rest, drink fluids and check your temperature if you have a thermometer.",
+      guidance: "Get medical advice promptly if the fever is getting worse or isn’t improving. For a baby or child, ask a clinician for age-specific advice."
+    }
+  ];
+
+  function symptomReply(topic, duration, context, input) {
+    const continuing = context?.topic === topic.id;
+    const links = [topic.source];
+    if (duration) {
+      const body = continuing ? "Thanks, that helps. " + topic.guidance
+        : topic.opening + "\n\n" + topic.guidance;
+      return reply(topic.title, body, links, "general", {topic: topic.id, duration},
+        "What’s changed since it started?");
+    }
+    if (continuing && context.duration) {
+      const changing = /\b(?:better|improv(?:ed|ing))\b/.test(input) && !/\bnot\b/.test(input);
+      const opening = changing ? "I’m glad it’s easing up. " : "Thanks for letting me know how it’s changed. ";
+      return reply(topic.title, opening + "If you speak to a clinician, tell them when it started and what’s changed since then. " + topic.guidance,
+        links, "general", {topic: topic.id, duration: context.duration});
+    }
+    return reply(topic.title, topic.opening + "\n\n" + topic.guidance, links, "general",
+      {topic: topic.id}, "When did " + topic.name + " start?");
+  }
+
+  function moodReply(input, duration, context) {
+    const impact = input.match(moodImpact)?.[0];
+    const links = [sources.mood];
+    if (impact) {
+      const body = "That sounds hard to deal with on top of how you’re feeling. If you talk with a clinician or counsellor, you could start with what has changed in your day-to-day life. " + clinicianSupport;
+      return reply("Getting support for low mood", body, links, "general",
+        {topic: "mood", duration: duration || context?.duration, stage: "support"},
+        "Is there someone you feel comfortable talking with today?");
+    }
+    if (duration) {
+      const body = "Thanks for telling me how long it’s been going on. " + clinicianSupport;
+      return reply("Getting support for low mood", body, links, "general",
+        {topic: "mood", duration, stage: "impact"}, "How has it been affecting your day to day?");
+    }
+    if (context?.topic === "mood" && /\b(?:small step|what (?:can|should) i do|help me start)\b/.test(input)) {
+      return reply("One small step for today", "If reaching out feels doable, you could message someone you trust. You could start with: ‘I’ve been having a hard time lately. Could we talk for a few minutes?’ " + clinicianSupport,
+        links, "general", {...context, stage: "support"});
+    }
+    if (context?.topic === "mood") {
+      const body = "Thank you for sharing that. If it feels manageable, you could tell someone you trust a little of what you’ve shared here. " + clinicianSupport;
+      const question = context.stage === "support" ? "" : "Would you rather talk through what’s been hardest or think about one small step for today?";
+      return reply("Getting support for low mood", body, links, "general",
+        {...context, stage: "support"}, question);
+    }
+    return reply("Support for low mood", "I’m sorry it’s been feeling like this. You can share as much or as little as you want. " + clinicianSupport,
+      links, "general", {topic: "mood", stage: "duration"}, "When did you start feeling this way?");
+  }
+
   function answer(text, followUp = null) {
-    const input = normalize(text);
+    const input = normalize(text).trim();
     const priority = escalation(input);
-    if (priority) return priority;
+    if (priority) return {...priority, followUp: {priority}};
+    if (followUp?.priority && /^(?:yes|no|ok(?:ay)?|i (?:don't know|can't)|what (?:now|should i do)|can it wait|i(?:'m| am) scared)\b/.test(input)) {
+      return {...followUp.priority, followUp};
+    }
+    if (followUp?.topic && /^(?:(?:it(?:'s| is)|things are|i(?:'m| am| feel))\s+)?(?:worse(?: now| today)?|much worse)[.!]?$/.test(input)) {
+      const worsening = escalation("getting worse");
+      return {...worsening, followUp: {priority: worsening}};
+    }
     if (/\b(?:what (?:are|counts as) (?:the )?(?:emergency|warning) signs|when (?:is it an emergency|should i (?:seek|call|get) (?:emergency|urgent) help))\b/.test(input)) {
       return reply("When to get emergency help", emergencySigns + " If you think there’s an emergency, call your local emergency number.", [sources.emergency]);
     }
 
-    const personalMedicine = /\b(?:dos(?:e|age|es)|how (?:often|much|many)|can i (?:take|stop|start|mix|combine|use|give)|should i (?:take|stop|start|mix|combine|give|use)|missed (?:a |my )?dose|take (?:them |it )?together|safe (?:for|to take)|interact(?:ion|ions|s)?|side[- ]effect|stop taking|pregnan(?:t|cy)|breastfeed(?:ing)?|allergic)\b/.test(input);
-    let matches = lookup(input);
-    if (!matches.length && personalMedicine && followUp?.medicines) matches = followUp.medicines;
+    const personalMedicine = /\b(?:dos(?:e|age|es)|how (?:often|much|many)|can i (?:take|stop|start|mix|combine|use|give)|should i (?:take|stop|start|mix|combine|give|use)|missed (?:a |my )?dose|take (?:them |it )?together|safe (?:for|to take)|interact(?:ion|ions|s)?|side[- ]effects?|stop taking|pregnan(?:t|cy)|breastfeed(?:ing)?|allergic)\b/.test(input);
+    const namedMedicines = lookup(input);
+    const matches = namedMedicines.length ? namedMedicines : personalMedicine ? (followUp?.medicines ?? []) : [];
     if (matches.length || personalMedicine) {
+      const links = matches.map(med => med.source);
       if (personalMedicine) {
-        return reply("Check with a pharmacist or prescriber", "Ask a pharmacist or your prescriber to check the exact medicine, strength and directions for you before making a change. Share the full label and any other medicines or supplements you take.", matches.map(med => med.source), "general", {medicines: matches});
+        const sideEffectNotes = /\bside[- ]effects?\b/.test(input) && matches.length
+          ? matches.map(med => med.name + ". " + med.caution).join("\n\n") + "\n\n" : "";
+        return reply("Check with a pharmacist or prescriber", sideEffectNotes + "For advice specific to you, a pharmacist or prescriber can check the exact product, strength and your other medicines. Have the label handy when you ask.",
+          links, "general", {medicines: matches});
       }
-      const details = matches.map(med => med.name + " — " + med.use + " " + med.caution).join("\n\n");
-      return reply("About the medicine", details + "\n\nThese are common uses. Confirm why it was prescribed for you with your pharmacist or prescriber.", matches.map(med => med.source), "general", {medicines: matches});
+      const details = matches.map(med => {
+        const use = med.use.replace(/^Used for/, "is used for").replace(/^Commonly used/, "is commonly used")
+          .replace(/^An? /, match => "is " + match.toLowerCase()).replace(/^Reduces /, "reduces ");
+        return med.name + " " + use + " " + med.caution;
+      }).join("\n\n");
+      return reply("About the medicine", "Here’s what I found.\n\n" + details + "\n\nYour pharmacist or prescriber can explain why it was prescribed for you.",
+        links, "general", {medicines: matches}, "Is there anything about the medicine that you’re unsure of?");
     }
 
-    if (/\b(?:feeling low|feel low|sad(?:ness)?|depress(?:ed|ion)|down lately|low mood|feel down|feeling down|feel(?:ing)? (?:hopeless|empty|worthless))\b/.test(input)) {
-      return reply("Support for low mood", "I’m sorry you’re feeling this way. You could tell someone you trust how you’re feeling and try one manageable activity today. Talk with a clinician or counsellor if it’s hard to cope, affecting daily life, or lasts about two weeks. How long has this been going on?", [sources.mood], "general", {topic: "mood"});
-    }
-    if (followUp?.topic === "mood" && /\b(?:\d+|one|two|three|four|few|couple|several|a|many)\s*(?:of\s+)?(?:day|week|month|year)s?\b/.test(input)) {
-      return reply("Getting support for low mood", "If it’s hard to cope or it’s affecting daily life, reach out to a clinician or counsellor. That also applies if it’s been about two weeks or longer. You can tell them when it started and how it has affected sleep, appetite or your usual activities.", [sources.mood], "general", {topic: "mood"});
-    }
     if (/\b(?:bab(?:y|ies)|infant|newborn|toddler|my child|immunocompromised|weakened immune system)\b/.test(input)) {
-      return reply("Ask a clinician for guidance", "The person’s age and medical history can change which symptoms need urgent care. Contact their clinician for guidance, especially if they have a fever or symptoms are getting worse. If you suspect an emergency, call your local emergency number.", [sources.emergency], "urgent");
+      return reply("Ask a clinician for guidance", "It’s worth checking with their clinician. Age and medical history affect how quickly symptoms need attention, especially with fever or worsening symptoms. If you think it’s an emergency, call your local emergency number.", [sources.emergency], "urgent");
     }
-    if (/\b(?:headaches?)\b/.test(input)) {
-      return reply("General care for a headache", "For a mild headache, try drinking water and avoid skipping meals. Contact a clinician if it persists, regularly comes back, or gets worse. A sudden, extremely painful headache or a headache with difficulty speaking or new weakness needs emergency help.", [sources.headache]);
+    if (/^(?:thanks(?: so much| a lot)?|thank you(?: so much)?|ok(?:ay)?|got it)[.!]?$/.test(input)) {
+      return reply("You’re welcome", "You’re welcome. If there’s anything else you’d like to talk through, you can tell me.", [], "general", followUp);
     }
-    if (/\b(?:diarrh(?:oe|e)a|vomit(?:ing|ed)?|throwing up)\b/.test(input)) {
-      return reply("General care for vomiting or diarrhoea", "If symptoms are mild and you can drink, try taking fluids in small, frequent sips. Seek prompt medical advice if you cannot keep fluids down, have blood in your stool, or have signs of dehydration such as peeing much less than usual. If you vomit blood, seek emergency help.", [sources.stomach]);
+    if (/^(?:hi|hey|hello|good (?:morning|afternoon|evening))[.!]?$/.test(input)) {
+      return reply("Hello", "Hi. I’m Nora, a health chatbot. Take your time and use your own words.", [], "general", followUp,
+        "What’s on your mind today?");
     }
-    const cold = /\b(?:runny nose|stuffy nose|blocked nose|sneez(?:e|ing)|sore throat|mild cough|common cold)\b/.test(input);
-    if (cold || (followUp?.topic === "cold" && /\b(?:\d+|one|two|three|four|few|couple|several|a|many)\s*(?:of\s+)?(?:day|week|month)s?\b/.test(input))) {
-      return reply("General care for mild cold-like symptoms", "For mild cold-like symptoms, rest and drink fluids. Contact a clinician if symptoms worsen, a fever lasts over four days, or symptoms last over ten days without improving. Seek advice early if you’re at higher risk from respiratory infections. " + safety, [sources.cold], "general", {topic: "cold"});
-    }
-    if (/\b(?:fever|high temperature)\b/.test(input)) {
-      return reply("General care for fever in adults", "Rest, drink fluids, and check your temperature if you have a thermometer. Seek prompt medical advice if a fever is worsening or fails to improve. For a baby or child with a fever, ask a clinician for age-specific guidance.", [sources.fever]);
-    }
+
+    const duration = input.match(durationPattern)?.[0];
+    const symptom = symptomTopics.find(topic => topic.pattern.test(input));
+    if (moodPattern.test(input)) return moodReply(input, duration, followUp);
+    if (symptom) return symptomReply(symptom, duration, followUp, input);
     if (/\b(?:medicin(?:e|es)|drug|pill|tablet|prescrip(?:tion|tions)|what is .+ used for)\b/.test(input)) {
-      return reply("Check the exact medicine name", "Enter the active ingredient printed on the package or prescription. If you provided a name already, it may be outside Nora’s medicine library. A pharmacist can identify an unfamiliar product.");
+      return reply("Check the exact medicine name", "I can look up some medicines if I have the active ingredient. If you’re unsure what’s printed, you can use the prescription reader or show the label to a pharmacist.",
+        [], "general", null, "What name do you see on the label?");
     }
-    return reply("Tell me a little more", "What’s your main symptom, when did it start, and is it getting worse? You can also enter a medicine’s exact name or open the prescription reader. " + safety, [], "general", followUp);
+    if (followUp?.topic === "mood") return moodReply(input, duration, followUp);
+    const previousSymptom = symptomTopics.find(topic => topic.id === followUp?.topic);
+    const isSymptomFollowUp = duration || /\b(?:same|better|improv(?:ed|ing)|started|comes and goes|about the same|still (?:there|the same)|not sure|don’t know|don't know)\b/.test(input);
+    if (previousSymptom && isSymptomFollowUp) return symptomReply(previousSymptom, duration, followUp, input);
+
+    if (followUp?.topic === "unwell") {
+      return reply("Tell me a little more", "Thanks for explaining. I don’t have enough information to suggest a specific next step. " + safety,
+        [], "general", null, "What feels most concerning to you right now?");
+    }
+    return reply("Tell me a little more", "Thanks for telling me. You can start anywhere. If you feel very unwell or things are getting worse, it’s best to contact a clinician.",
+      [], "general", {topic: "unwell"}, "What’s bothering you most right now?");
   }
 
   const engine = { lookup, answer, escalation, sources, emergencyAdvice, emergencySigns };

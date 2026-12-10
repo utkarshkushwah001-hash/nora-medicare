@@ -16,7 +16,7 @@ Open [Nora Health](http://127.0.0.1:8765). If your Python command is `python`, s
 
 ## PBL demo
 
-- Start in **Care chat**. Select **I feel unwell** to see general guidance for mild cold-like symptoms. Try **I’m feeling low** and answer the follow-up in a second message.
+- Start in **Care chat**. Select **I feel unwell**, describe a symptom such as a mild cough, and tell Nora when it started. Or select **I’m feeling low** and answer Nora’s follow-up about how long you’ve been feeling that way.
 - Open **Prescription reader** and choose **Try a sample image**. Review the extracted medicine names, then select **Explain medicines**. **Load sample** fills the field directly for a text-only demo.
 - Return to chat and send “I have chest pain and trouble breathing” to show the emergency guidance branch. You can also open **Urgent help** from any tab.
 

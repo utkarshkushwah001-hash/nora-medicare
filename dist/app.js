@@ -62,7 +62,9 @@ function sourceLinks(links) {
 
 function showResponse(container, response) {
   container.classList.add(response.type);
-  container.append(make("h3", response.title), make("p", response.body));
+  const urgent = response.type !== "general";
+  container.append(make("h3", urgent ? response.title : "Nora"), make("p", response.body));
+  if (response.question) container.append(make("p", response.question, "follow-up"));
   if (response.links.length) container.append(sourceLinks(response.links));
 }
 
