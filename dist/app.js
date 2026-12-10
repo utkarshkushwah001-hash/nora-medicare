@@ -12,6 +12,7 @@ const imageContainer = $("#image-container");
 const ocrStatus = $("#ocr-status");
 const dialog = $("#dialog");
 let context = null;
+const voice = NoraVoice.connect(text => send(text, {spoken: true}));
 let imageUrl = null;
 let ocrRun = 0;
 let activeWorker = null;
@@ -19,6 +20,7 @@ let ocrScripts;
 const ocrBase = new URL("./ocr/", document.baseURI).href;
 
 const icons = {
+  mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1m-7 8v3m-3 0h6"/>',
   cross: '<path d="M12 5v14M5 12h14"/><path d="M8 5h8M8 19h8" opacity=".35"/>',
   alert: '<path d="M10.3 4.7 2.8 18a1.5 1.5 0 0 0 1.3 2.2h15.8a1.5 1.5 0 0 0 1.3-2.2L13.7 4.7a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 3h.01"/>',
   chat: '<path d="M20.5 11.5a8 8 0 0 1-8 8H5l1.4-3.1a8 8 0 1 1 14.1-4.9Z"/><path d="M9 12h6"/>',
@@ -70,6 +72,7 @@ function showResponse(container, response) {
 
 function view() {
   const isReader = location.hash === "#prescription";
+  if (isReader) voice.stop();
   chat.hidden = isReader;
   reader.hidden = !isReader;
   $("#reset").hidden = isReader;
@@ -78,11 +81,12 @@ function view() {
   (isReader ? $("#tab-prescription") : $("#tab-chat")).setAttribute("aria-current", "page");
 }
 
-function send(text) {
+function send(text, {spoken = false} = {}) {
   if (!text.trim()) {
     message.focus();
     return;
   }
+  if (!spoken) voice.stop();
   $("#welcome").hidden = true;
   messages.hidden = false;
   const user = make("article", null, "bubble user");
@@ -92,9 +96,10 @@ function send(text) {
   const bot = make("article", null, "bubble nora");
   showResponse(bot, response);
   messages.append(user, bot);
-  message.value = "";
+  if (!spoken) message.value = "";
   messages.scrollTop = response.type === "emergency" ? bot.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop : messages.scrollHeight;
-  message.focus({preventScroll:true});
+  if (!spoken) message.focus({preventScroll:true});
+  return response;
 }
 
 function explainPrescription(text) {
@@ -116,6 +121,7 @@ function explainPrescription(text) {
 }
 
 function openInfo(title, paragraphs, sources) {
+  voice.stop();
   const content = $("#dialog-content");
   const heading = make("h2", title);
   heading.id = "dialog-title";
@@ -259,6 +265,7 @@ for (const button of document.querySelectorAll("[data-prompt]")) {
 }
 $("#reset").addEventListener("click", () => {
   if (messages.childElementCount && !window.confirm("Clear this conversation and start a new chat?")) return;
+  voice.stop();
   context = null;
   messages.replaceChildren();
   messages.hidden = true;
@@ -274,7 +281,7 @@ $("#side-help").addEventListener("click", urgentHelp);
 $("#sources").addEventListener("click", () => {
   openInfo("Sources and limitations", [
     "Nora Health is an educational PBL demo. Chat uses written rules and a small medicine library. It can miss warning signs and cannot assess whether an individual treatment is safe.",
-    "The reader uses bundled English OCR. Your images, prescription text and chats stay in this page’s session."
+    "The reader uses bundled English OCR. Your images, prescription text and typed chats stay in this page’s session. If you choose the browser speech service, it may receive microphone audio."
   ], [Nora.sources.emergency, Nora.sources.cold, Nora.sources.mood]);
 });
 

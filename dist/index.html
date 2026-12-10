@@ -8,6 +8,7 @@
 <meta name="description" content="An educational health chatbot and prescription reader.">
 <link rel="stylesheet" href="style.css">
 <script defer src="engine.js"></script>
+<script defer src="voice.js"></script>
 <script defer src="app.js"></script>
 </head>
 <body>
@@ -43,8 +44,12 @@
         <textarea id="message" maxlength="2000" rows="2" placeholder="What’s been bothering you?"></textarea>
         <div class="composer-actions">
           <a href="#prescription" class="text-button"><span data-icon="clip"></span>Read a prescription</a>
-          <button type="submit" class="primary">Send <span data-icon="send"></span></button>
+          <div class="composer-controls">
+            <button id="voice-toggle" class="text-button voice-button" type="button"><span data-icon="mic"></span><span id="voice-toggle-label">Voice chat</span></button>
+            <button type="submit" class="primary">Send <span data-icon="send"></span></button>
+          </div>
         </div>
+        <p id="voice-status" class="voice-status" role="status" hidden></p>
       </form>
     </section>
     <section class="workspace reader" id="prescription" aria-labelledby="rx-title" hidden>
@@ -78,12 +83,23 @@
         <a href="#chat" id="medicine-shortcut"><span data-icon="pill"></span><span><b>Look up a medicine</b><small>See common uses and precautions</small></span></a>
         <button type="button" id="side-help"><span data-icon="alert"></span><span><b>Emergency signs</b></span></button>
       </section>
-      <p class="privacy"><span data-icon="lock"></span>Chats and images stay in this browser session.</p>
+      <p class="privacy"><span data-icon="lock"></span>Typed chats and prescription images stay in this browser session.</p>
     </aside>
   </div>
   <footer><span>Nora Health · PBL demo</span><button id="sources" type="button" class="text-button">Sources and limitations</button></footer>
 </main>
 <dialog id="dialog"><div id="dialog-content"></div><form method="dialog"><button class="primary">Close</button></form></dialog>
+<dialog id="voice-dialog" aria-labelledby="voice-title">
+  <h2 id="voice-title">Talk to Nora</h2>
+  <p>Speak one turn at a time. Nora shows what it heard in the chat and reads its reply with a device voice when available. The mic listens again after the reply, until you stop.</p>
+  <p id="voice-availability" role="status"></p>
+  <button id="voice-local" type="button" class="primary" hidden>Start on-device</button>
+  <p id="voice-cloud-notice" class="voice-disclosure" hidden>Your browser may send microphone audio to its speech service. For private health details, use on-device speech or type.</p>
+  <div class="voice-dialog-actions">
+    <button id="voice-cloud" type="button" class="text-button voice-button" hidden>Use browser speech service</button>
+    <form method="dialog"><button class="text-button">Cancel</button></form>
+  </div>
+</dialog>
 <noscript><p>Enable JavaScript to use care chat and the prescription reader. For a medical emergency, call your local emergency number.</p></noscript>
 </body>
 </html>

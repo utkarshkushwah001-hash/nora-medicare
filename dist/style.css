@@ -56,6 +56,14 @@ textarea { display:block; width:100%; min-width:0; resize:vertical; color:var(--
 textarea::placeholder { color:var(--muted); }
 .composer textarea { background:transparent; border:0; padding:8px; min-height:59px; max-height:200px; }
 .composer-actions,.field-head,.rx-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.composer-actions { flex-wrap:wrap; }
+.composer-controls,.voice-dialog-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.composer-controls { margin-left:auto; }
+.voice-button { border:1px solid var(--rule); background:var(--white); }
+.voice-button[data-active] { border-color:var(--urgent-rule); background:var(--urgent-bg); color:var(--urgent); }
+.voice-status { margin:8px 8px 0; font-size:.9rem; }
+.voice-dialog-actions form { margin:0 0 0 auto; }
+#voice-dialog .voice-disclosure { margin-top:16px; }
 .primary { display:inline-flex; align-items:center; justify-content:center; gap:8px; background:var(--green); color:var(--white); border:1px solid var(--green); padding:8px 16px; min-height:44px; border-radius:var(--control); font-weight:700; }
 .primary:hover { background:var(--green-deep); }
 .aside { min-width:0; border:1px solid var(--rule); border-radius:var(--radius); background:var(--subtle); }
