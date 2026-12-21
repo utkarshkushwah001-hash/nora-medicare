@@ -3,3 +3,9 @@ __pycache__/
 *.py[cod]
 .env
 .env.*
+
+local-ai/
+
+# Browser test profiles and generated local benchmarks
+tmp*/
+comparison-*.json

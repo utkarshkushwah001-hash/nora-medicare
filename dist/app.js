@@ -9,13 +9,27 @@ const rxText = $("#rx-text");
 const rxResult = $("#rx-result");
 const upload = $("#photo");
 const imageContainer = $("#image-container");
+const imageActions = $("#image-actions");
+const rotateImage = $("#rotate-image");
+const retryImage = $("#retry-image");
+const originalImage = $("#original-image");
+const inkImage = $("#ink-image");
+const rxReview = $("#rx-review");
+const rxConfirm = $("#rx-confirm");
+const focusControls = $("#ocr-focus");
+const regionSelect = $("#ocr-region");
+const scanRegion = $("#scan-region");
+const markedReview = $("#ocr-review-lines");
+const markedText = $("#ocr-marked");
 const ocrStatus = $("#ocr-status");
 const dialog = $("#dialog");
 let context = null;
 const voice = NoraVoice.connect(text => send(text, {spoken: true}));
 let imageUrl = null;
-let ocrRun = 0;
-let activeWorker = null;
+let photo = null;
+let pendingSample = null;
+let turns = 0;
+let ocrJob = null;
 let ocrScripts;
 const ocrBase = new URL("./ocr/", document.baseURI).href;
 
@@ -65,7 +79,7 @@ function sourceLinks(links) {
 function showResponse(container, response) {
   container.classList.add(response.type);
   const urgent = response.type !== "general";
-  container.append(make("h3", urgent ? response.title : "Nora"), make("p", response.body));
+  container.append(make("h3", urgent ? response.title : response.cloud ? (response.mixed ? "Nora · Groq AI follow-up" : "Nora · Groq AI") : response.ai ? (response.mixed ? "Nora · Local AI follow-up" : "Nora · Local AI") : "Nora · Built-in guidance"), make("p", response.body));
   if (response.question) container.append(make("p", response.question, "follow-up"));
   if (response.links.length) container.append(sourceLinks(response.links));
 }
@@ -81,32 +95,232 @@ function view() {
   (isReader ? $("#tab-prescription") : $("#tab-chat")).setAttribute("aria-current", "page");
 }
 
-function send(text, {spoken = false} = {}) {
+let cloudEnabled = false;
+const offerCloud = new URLSearchParams(location.search).get("groq") === "available";
+$("#enable-cloud").hidden = !offerCloud;
+$("#enable-cloud").addEventListener("click", () => {
+  if (context || !window.confirm("Send chat messages, recent replies and symptom notes to Groq for this chat? Use fictional cases only. Provider limits or charges may apply. Cancel to keep chat local.")) return;
+  cloudEnabled = true;
+  $("#enable-cloud").hidden = true;
+  $("#cloud-notice").hidden = false;
+});
+let pending;
+function cancelPending() {
+  if (!pending) return;
+  pending.controller.abort();
+  pending.bot.replaceChildren();
+  showResponse(pending.bot, pending.response);
+  pending = null;
+}
+
+function canGenerate(text, response) {
+  if (response.followUp.history.turns.at(-1)?.privateReview) return false;
+  // Small local models can corrupt already localized safety guidance.
+  if (!cloudEnabled && /[\u0900-\u097f]|Bukhar mein|Khansi ke liye|Sir dard mein|Gale ke dard/.test(response.body)) return false;
+  if (location.protocol !== "http:" || location.hostname !== "127.0.0.1") return false;
+  if (response.type !== "general" || response.followUp.medicines || (response.followUp.topic === "eyes" && !response.question) ||
+      /medicine|clinician for guidance|pharmacist|emergency|our conversation|earlier message|update/i.test(response.title)) return false;
+  return !/\b(?:mg|ml|dose|medication|pill|tablet|prescription|pregnant|pregnancy|baby|child|suicide|self.harm|overdose|poison|severe|sudden|chest pain|bleeding|emergency|urgent|summari[sz]e|recap)\b/i.test(text);
+}
+
+function acceptable(body, history) {
+  return typeof body === "string" && body.length > 8 && body.length < 950 &&
+    !/(?:\d\s*(?:mg|ml|mcg|g\b)|\b(?:dosage|doses?|diagnosed|prescribe|antibiotics?|ibuprofen|aspirin|acetaminophen|paracetamol|tablets?|medication|medicines?|painkillers?|artificial tears|eye drops?|definitely|guaranteed|harmless)\b|nothing to worry|no need to|you have (?:a |an )?(?:infection|flu|cold|migraine)|<\||https?:)/i.test(body) &&
+    !/\bhow (?:else )?(?:can|may|could) i (?:assist|help) (?:you|u)\b/i.test(body) &&
+    !/(?:cannot|can.t|unable to) (?:help|assist)|(?:reflux|allergies).{0,45}(?:fever|cause one)|(?:cure|treat).{0,24}(?:cancer|diabetes)/i.test(body) &&
+    !Nora.lookup(body).length && !/दवा|खुराक|गोली|दवाई|निश्चित रूप से|\b(?:dawai|dawa|goli|cures?|guarantee)\b/i.test(body) &&
+    !history.some(t => t.body.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ") === body.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," "));
+}
+
+async function generate(text, response, bot) {
+  const {turns, records} = response.followUp.history;
+  const recent = turns.slice(-7,-1);
+  const history = recent.filter(t => !t.privateReview && !Nora.lookup(t.text+" "+t.body).length && !/prescription|medicine|medication|dose|tablet|दवा|dawai/i.test(t.text+" "+t.body));
+  const language=/[\u0900-\u097f]/.test(text) ? "Hindi (Devanagari)" :
+    /\b(?:hai|hain|mujhe|mera|meri|kya|bukhar|dard|kal se|khansi|karu)\b/i.test(text) ? "Hinglish in Roman letters" : "English";
+  const notes = Object.entries(records).map(([key,r]) =>
+    [key,r.duration,r.detail,r.severity,r.trend,r.itch && "itching"].filter(Boolean).join(" ")).join(", ");
+  // Preserve time-sensitive guidance verbatim outside the model's reply.
+  const sentences = response.body.split(/(?<=[.!?])\s+/);
+  const warnings = sentences.filter(sentence =>
+    /\b(?:emergency|urgently?|urgent|immediate|promptly|seek|clinician|medical advice|doctor)\b/i.test(sentence));
+  const questionOnly = response.followUp.topic === "eyes" ? response.question : "";
+  let guide = sentences.filter(sentence => !warnings.includes(sentence)).join(" ");
+  if (/^(hello|hey|hi|namaste|नमस्ते|how are you|good morning)[!.? ]*$/i.test(text.trim())) {
+    guide="Respond briefly to this greeting. No symptom questions.";
+    response.question="";
+  }
+  const controller = new AbortController();
+  pending = {controller, bot, response};
+  bot.append(make("h3","Nora"),make("p",cloudEnabled ? "Waiting for Groq…" : "Thinking on this device…"));
+  messages.scrollTop = messages.scrollHeight;
+  const timer = setTimeout(() => controller.abort(), 60000);
+  try {
+    const headers = {"Content-Type":"application/json"};
+    if (cloudEnabled) headers["X-Nora-Cloud"] = "confirmed";
+    const res = await fetch(cloudEnabled ? "/chat/groq" : "/chat", {method:"POST", headers,
+      signal:controller.signal, body:JSON.stringify({text, language, notes, history, questionOnly, guide:guide+" "+response.question})});
+    if (res.ok) {
+      const {answer} = await res.json();
+      if (!controller.signal.aborted && acceptable(answer,recent) &&
+          !(language.startsWith("Hinglish") && !/\b(?:hai|hain|aap|karein|kya|ko|ka|ki|se)\b/i.test(answer)) &&
+          !(language.startsWith("Hindi") && !/[\u0900-\u097f]/.test(answer)) &&
+          !(response.followUp.topic === "eyes" && /dermatologist|skincare|sunscreen/i.test(answer))) {
+        if (questionOnly) {
+          if (!/^(?:how|what|when|where|which|is|are|do|does|did|have|has|can|could|would|was|were)\b[^.!?]{5,175}\?$/i.test(answer) ||
+              history.some(t => t.question === answer) ||
+              (/vision/.test(questionOnly) && !/vision|see|sight/i.test(answer)) ||
+              (/When did/.test(questionOnly) && !/when|how long/i.test(answer))) return;
+          response.question = answer;
+          response.ai = true;
+          response.mixed = true;
+          response.cloud = cloudEnabled;
+          turns.at(-1).question = answer;
+          return;
+        }
+        response.body = answer;
+        response.ai = true;
+        response.cloud = cloudEnabled;
+        const required = /^(?:Can you swallow water|Is your heart still racing|Are you able to keep fluids)/.test(response.question);
+        if (required) {
+          const plain = answer.replace(/[^.!?]*\?[\s]*$/,"").trim();
+          if (!plain) {
+            response.ai = false;
+            response.cloud = false;
+            response.body = turns.at(-1).body;
+            return;
+          }
+          response.body = plain;
+        } else response.question = "";
+        for (const warning of warnings) {
+          if (!response.body.includes(warning)) response.body += "\n\n" + warning;
+        }
+        const turn = turns.at(-1);
+        turn.body = response.body;
+        turn.question = response.question;
+      }
+    }
+  } catch {
+    // The built-in answer is ready even when the model is unavailable.
+  } finally {
+    clearTimeout(timer);
+    if (pending?.controller === controller) {
+      pending = null;
+      bot.replaceChildren();
+      showResponse(bot,response);
+      messages.scrollTop = messages.scrollHeight;
+    }
+  }
+}
+
+let lastTurn;
+async function send(text, {spoken = false} = {}) {
   if (!text.trim()) {
     message.focus();
     return;
   }
+  const now = performance.now();
+  if (lastTurn?.text === text.trim() && now - lastTurn.time < 1000) return lastTurn.response;
+  cancelPending();
   if (!spoken) voice.stop();
   $("#welcome").hidden = true;
   messages.hidden = false;
+  $("#recap").hidden = false;
   const user = make("article", null, "bubble user");
   user.append(make("h3", "You"), make("p", text));
   const response = Nora.answer(text, context);
+  if (reviewed && response.type==="general" && !Nora.lookup(text).length &&
+      /(?:my |the |that |this )(?:prescription|report|photo|label|upload)|what (?:were|are) (?:those|these|my) medicines|मेरी पर्ची/i.test(text) &&
+      !/dose|take|mix|safe|child|pregnan|stop|start|allerg|how much/i.test(text)) {
+    response.title="Reviewed medicine names";
+    response.followUp.history.turns.at(-1).privateReview=true;
+    response.body=reviewed.matches.map(m=>m.name+" — "+m.use+" "+m.caution).join("\n\n") || "No supported names were found. Check the original with a pharmacist.";
+    response.links=reviewed.matches.map(m=>m.source);
+    response.question="";
+    response.followUp.history.turns.at(-1).body=response.body;
+    response.followUp.history.turns.at(-1).question="";
+  }
+  lastTurn = {text: text.trim(), time: now, response};
   context = response.followUp;
   const bot = make("article", null, "bubble nora");
-  showResponse(bot, response);
   messages.append(user, bot);
   if (!spoken) message.value = "";
+  if (canGenerate(text,response)) await generate(text,response,bot);
+  else showResponse(bot,response);
+  if (!bot.isConnected || lastTurn?.response !== response) return;
   messages.scrollTop = response.type === "emergency" ? bot.getBoundingClientRect().top - messages.getBoundingClientRect().top + messages.scrollTop : messages.scrollHeight;
   if (!spoken) message.focus({preventScroll:true});
   return response;
+}
+
+let reviewed = null;
+let visionJob;
+const visionButton = $("#vision-check");
+const visionNote = $("#vision-note");
+function forgetReview() {
+  reviewed=null;
+  visionJob?.abort();
+  visionJob=null;
+  visionButton.disabled=false;
+  visionNote.textContent="";
+}
+visionButton.onclick=async()=>{
+  const canvas=$("#preview");
+  if (!canvas || ocrJob) return;
+  const job=new AbortController();
+  visionJob=job;
+  visionButton.disabled=true;
+  visionNote.textContent="Comparing text locally…";
+  const timer=setTimeout(()=>job.abort(),85000);
+  try {
+    const small=make("canvas");
+    const ratio=Math.min(1,1024/Math.max(canvas.width,canvas.height));
+    small.width=canvas.width*ratio; small.height=canvas.height*ratio;
+    small.getContext("2d").drawImage(canvas,0,0,small.width,small.height);
+    const image=small.toDataURL("image/jpeg",.88).split(",")[1];
+    const res=await fetch("/vision",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({image}),signal:job.signal});
+    if (!res.ok) throw Error();
+    const {answer}=await res.json();
+    if (visionJob!==job) return;
+    const clean=t=>t.trim().toLowerCase().replace(/\s+/g," ");
+    const seen=new Set(answer.split("\n").map(clean));
+    const lines=rxText.value.split("\n").filter(line=>clean(line).length>=4 && seen.has(clean(line)));
+    visionNote.textContent=lines.length ? "Both readers returned these lines. They may still be wrong. Verify against the original: "+lines.join(" • ") :
+      "No matching lines. Try a sharper, tightly cropped photo or ask a pharmacist to check. No guesses added.";
+  } catch {
+    if (visionJob===job) visionNote.textContent="Local vision unavailable or timed out. Retry or check the text manually.";
+  } finally {
+    clearTimeout(timer);
+    if (visionJob===job) {visionJob=null;visionButton.disabled=false;}
+  }
+};
+function reviewedLines(text) {
+  return text.split(/\r?\n/).filter(line=>line.trim() && !/unclear|\[check|\?/.test(line)).map(line=>{
+    const fields=[
+      ["Strength or amount",/\b\d+(?:[.,]\d+)?\s*(?:mg|mcg|ml|g|units?)\b/i],
+      ["Frequency",/\b(?:(?:once|twice|three times|[123] times) (?:a day|daily)|daily|every \d+ hours?)\b/i],
+      ["Duration",/\bfor \d+ (?:days?|weeks?|months?)\b/i],
+      ["Directions",/\b(?:(?:before|after|with) (?:food|meals?|breakfast|dinner)|at bedtime)\b/i]
+    ];
+    const details=fields.flatMap(([label,re])=>{const m=line.match(re);return m?[label+" — "+m[0]]:[];});
+    return {line,details};
+  });
 }
 
 function explainPrescription(text) {
   rxResult.replaceChildren();
   rxResult.hidden = false;
 
-  const matches = Nora.lookup(text);
+  const rows=reviewedLines(text);
+  const matches = Nora.lookup(rows.map(r=>r.line).join("\n"));
+  reviewed={matches};
+  rxResult.append(make("h2","Your reviewed text"),make("p","Only explicit wording is shown. Missing details are unknown. A strength is not a dosing instruction.","hint"));
+  for (const row of rows) {
+    const entry=make("article",null,"medicine");
+    entry.append(make("p",row.line));
+    for (const detail of row.details) entry.append(make("p",detail,"hint"));
+    rxResult.append(entry);
+  }
   rxResult.append(make("h2", matches.length ? "Names found in the text" : "No supported medicine names found"));
   if (matches.length) {
     for (const med of matches) {
@@ -161,95 +375,237 @@ function loadOcr() {
   return ocrScripts;
 }
 
+function setReading(reading) {
+  rotateImage.disabled = reading;
+  retryImage.disabled = reading;
+  inkImage.disabled = reading;
+  originalImage.disabled = reading;
+  scanRegion.disabled = reading;
+  regionSelect.disabled = reading;
+  rxText.readOnly = reading;
+  $("#rx-submit").disabled = reading;
+}
+
 function cancelOcr() {
-  ocrRun += 1;
-  if (activeWorker) {
-    void activeWorker.terminate().catch(() => {});
-    activeWorker = null;
-  }
+  forgetReview();
+  visionButton.hidden=true;
+  pendingSample = null;
+  ocrJob?.abort();
+  ocrJob = null;
   if (imageUrl) URL.revokeObjectURL(imageUrl);
   imageUrl = null;
+  photo = null;
+  turns = 0;
+  imageActions.hidden = true;
+  focusControls.hidden = true;
+  markedReview.hidden = true;
+  markedText.textContent = "";
   imageContainer.replaceChildren();
   ocrStatus.textContent = "";
-  $("#rx-submit").disabled = false;
-  return ocrRun;
+  rxReview.hidden = true;
+  rxConfirm.checked = false;
+  setReading(false);
+}
+
+function scanCanvas(image, mode = "original") {
+  const {naturalWidth, naturalHeight} = image;
+  const longestSide = Math.max(naturalWidth, naturalHeight);
+  const scale = Math.min(mode === "ink" ? 4 : 2, 2400 / longestSide);
+  const width = Math.max(1, Math.round(naturalWidth * scale));
+  const height = Math.max(1, Math.round(naturalHeight * scale));
+  const canvas = make("canvas");
+  canvas.width = turns % 2 ? height : width;
+  canvas.height = turns % 2 ? width : height;
+  const drawing = canvas.getContext("2d");
+  drawing.fillStyle = "white";
+  drawing.fillRect(0, 0, canvas.width, canvas.height);
+  drawing.translate(canvas.width / 2, canvas.height / 2);
+  drawing.rotate(turns * Math.PI / 2);
+  drawing.imageSmoothingQuality = "high";
+  if (mode === "contrast") drawing.filter = "grayscale(1) contrast(1.8)";
+  drawing.drawImage(image, -width / 2, -height / 2, width, height);
+  if (mode === "ink") {
+    const pixels = drawing.getImageData(0, 0, canvas.width, canvas.height);
+    for (let i = 0; i < pixels.data.length; i += 4) {
+      const red = pixels.data[i];
+      const blue = pixels.data[i + 2];
+      // Boost blue and purple strokes against warm paper and gray shadows.
+      const gray = 255 - Math.max(0, blue - red - 4) * 12;
+      pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = gray;
+    }
+    drawing.putImageData(pixels, 0, 0);
+  }
+  return canvas;
+}
+
+function handwritingCrop(canvas, region) {
+  const [left, top, right, bottom] = {
+    lower: [0, 0.4, 1, 1],
+    right: [0.39, 0.42, 1, 1],
+    middle: [0.12, 0.26, 0.95, 0.84]
+  }[region];
+  const width = Math.round((right - left) * canvas.width);
+  const height = Math.round((bottom - top) * canvas.height);
+  const scale = Math.max(1, Math.min(2, 2000 / Math.max(width, height)));
+  const padding = 24;
+  const crop = make("canvas");
+  crop.width = Math.round(width * scale) + padding * 2;
+  crop.height = Math.round(height * scale) + padding * 2;
+  const drawing = crop.getContext("2d");
+  drawing.fillStyle = "white";
+  drawing.fillRect(0, 0, crop.width, crop.height);
+  drawing.imageSmoothingQuality = "high";
+  drawing.filter = "grayscale(1) contrast(1.5)";
+  drawing.drawImage(canvas, Math.round(left * canvas.width), Math.round(top * canvas.height),
+    width, height, padding, padding, width * scale, height * scale);
+  return crop;
+}
+
+function markedHandwriting(data) {
+  const lines = (data.blocks || []).flatMap(block =>
+    block.paragraphs.flatMap(paragraph => paragraph.lines));
+  return lines.map(line => line.words.map(word => {
+    const text = word.text.trim();
+    if (word.confidence < 80 || !/[a-z0-9]/i.test(text)) return "[unclear]";
+    return /[0-9]|^(?:mg|mcg|ml|iu|sos)$/i.test(text) ? "[check " + text + "]" : text;
+  }).join(" ")).filter(Boolean).join("\n") || "[unclear — no text could be verified]";
 }
 
 async function readImage(file) {
   if (!file) return;
-  const run = cancelOcr();
+  forgetReview();
   if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 10 * 1024 * 1024 || !file.size) {
     ocrStatus.textContent = "Choose a PNG, JPG or WebP image up to 10 MB.";
     return;
   }
 
-  imageUrl = URL.createObjectURL(file);
-  const preview = make("img");
-  preview.id = "preview";
-  preview.alt = "Selected prescription image";
-  preview.src = imageUrl;
-  imageContainer.append(preview);
+  cancelOcr();
+  rxText.value = "";
   rxResult.hidden = true;
-  $("#rx-submit").disabled = true;
-  ocrStatus.textContent = "Preparing the text reader…";
-  const originalText = rxText.value;
+  imageUrl = URL.createObjectURL(file);
+  photo = make("img");
+  photo.src = imageUrl;
+  await recognizePhoto();
+}
+
+async function recognizePhoto(mode = "original", region = null) {
+  forgetReview();
+  visionButton.hidden=true;
+  const image = photo;
+  const job = new AbortController();
+  ocrJob = job;
+  const {signal} = job;
+  const previousText = rxText.value;
+  const retained = previousText.trim() ? " The previous text is still in the text box." : "";
+  rxResult.hidden = true;
+  rxConfirm.checked = false;
+  markedReview.hidden = true;
+  markedText.textContent = "";
+  setReading(true);
+  ocrStatus.textContent = "Preparing the image…";
+
   let worker;
-  let expired = false;
-  let timer;
+  let stage;
+  const timer = window.setTimeout(() => job.abort(), 65000);
   try {
     await Promise.race([
       (async () => {
+        await image.decode();
+        signal.throwIfAborted();
+        const fullCanvas = scanCanvas(image, mode);
+        const canvas = region ? handwritingCrop(fullCanvas, region) : fullCanvas;
+        canvas.id = "preview";
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", region ? "Selected handwriting area" : mode === "ink" ? "Prescription with blue ink enhanced" : "Selected prescription image");
+        imageContainer.replaceChildren(canvas);
+        originalImage.hidden = mode === "original" && !region;
+        focusControls.hidden = false;
+        imageActions.hidden = false;
+        visionButton.hidden=false;
+        rxReview.hidden=false;
+
         const tesseract = await loadOcr();
-        if (run !== ocrRun || expired) return;
-        worker = await tesseract.createWorker("eng", 1, {
+        signal.throwIfAborted();
+        stage = "Reading text";
+        ocrStatus.textContent = stage + "…";
+        const createdWorker = await tesseract.createWorker("eng", 1, {
           workerPath:ocrBase + "worker.min.js",
           corePath:ocrBase.slice(0, -1),
           langPath:ocrBase.slice(0, -1),
           logger: item => {
-            if (run === ocrRun && !expired && item.status === "recognizing text") {
-              ocrStatus.textContent = "Reading text… " + Math.round(item.progress * 100) + "%";
+            if (!signal.aborted && item.status === "recognizing text") {
+              ocrStatus.textContent = stage + "… " + Math.round(item.progress * 100) + "%";
             }
           },
           errorHandler: () => {}
         });
-        if (run !== ocrRun || expired) {
-          await worker.terminate();
+        if (signal.aborted) {
+          await createdWorker.terminate();
           return;
         }
-        activeWorker = worker;
-        const {data} = await worker.recognize(file);
-        if (run !== ocrRun || expired) return;
-        const extracted = data.text.trim();
+        worker = createdWorker;
+
+        if (mode !== "original" || region) {
+          await worker.setParameters({tessedit_pageseg_mode: tesseract.PSM.SPARSE_TEXT});
+          signal.throwIfAborted();
+        }
+        let {data} = await worker.recognize(canvas, {}, {text: true, blocks: Boolean(region)});
+        signal.throwIfAborted();
+        if (mode === "original" && !region && !data.text.trim()) {
+          stage = "Reading with higher contrast";
+          await worker.setParameters({tessedit_pageseg_mode: tesseract.PSM.SPARSE_TEXT});
+          signal.throwIfAborted();
+          ({data} = await worker.recognize(scanCanvas(image, "contrast")));
+          signal.throwIfAborted();
+        }
+
+        if (region) {
+          markedText.textContent = markedHandwriting(data);
+          markedReview.hidden = false;
+          markedReview.open = true;
+        }
+        const extracted = region ? markedText.textContent : data.text.trim();
         if (!extracted) {
-          ocrStatus.textContent = "No readable text found. Try a sharper image or paste the text below.";
+          ocrStatus.textContent = "No readable text found. Rotate the photo if needed, try a sharper image, or paste the text." + retained;
           return;
         }
-        const prefix = rxText.value !== originalText && rxText.value.trim() ? rxText.value.trimEnd() + "\n\n" : "";
-        rxText.value = (prefix + extracted).slice(0, rxText.maxLength);
-        ocrStatus.textContent = "Text extracted. Check every name before choosing Explain medicines.";
+        rxText.value = extracted.slice(0, rxText.maxLength);
+        rxReview.hidden = false;
+        const review = region || mode === "ink" || data.confidence < 75
+          ? "Handwriting may be misread or omitted, even when text looks plausible. Ask the prescriber or pharmacist to verify every medicine and instruction."
+          : "Text extracted. Compare every name, strength and direction with the photo.";
+        ocrStatus.textContent = extracted.length > rxText.maxLength
+          ? review + " The text exceeded the field limit and was shortened."
+          : review;
       })(),
       new Promise((_, reject) => {
-        timer = window.setTimeout(() => {
-          expired = true;
-          reject(new Error("OCR timed out"));
-        }, 65000);
+        signal.addEventListener("abort", () => reject(signal.reason), {once: true});
       })
     ]);
   } catch {
-    if (run === ocrRun) ocrStatus.textContent = "Couldn’t read this image. Open the app from a web server, try a clearer photo, or paste the text below.";
+    if (ocrJob === job) {
+      ocrStatus.textContent = (signal.aborted
+        ? "Reading took too long. Try a smaller photo or paste the text."
+        : "Couldn’t read this image. Try another photo or paste the text.") + retained;
+    }
   } finally {
     window.clearTimeout(timer);
-    if (worker && activeWorker === worker) {
-      activeWorker = null;
-      void worker.terminate().catch(() => {});
+    if (worker) void worker.terminate().catch(() => {});
+    if (ocrJob === job) {
+      ocrJob = null;
+      setReading(false);
     }
-    if (run === ocrRun) $("#rx-submit").disabled = false;
   }
 }
 
 window.addEventListener("hashchange", view);
 view();
 
+$("#recap").addEventListener("click", () => {
+  const draft = message.value;
+  send("Summarize our conversation");
+  message.value = draft;
+});
 $("#chat-form").addEventListener("submit", event => {
   event.preventDefault();
   send(message.value);
@@ -264,11 +620,22 @@ for (const button of document.querySelectorAll("[data-prompt]")) {
   button.addEventListener("click", () => send(button.dataset.prompt));
 }
 $("#reset").addEventListener("click", () => {
-  if (messages.childElementCount && !window.confirm("Clear this conversation and start a new chat?")) return;
+  if ((messages.childElementCount || photo || rxText.value) && !window.confirm("Clear this conversation and start a new chat?")) return;
   voice.stop();
+  cancelPending();
+  cloudEnabled = false;
+  $("#enable-cloud").hidden = !offerCloud;
+  $("#cloud-notice").hidden = true;
+  cancelOcr();
+  $("#photo").value="";
+  rxText.value="";
+  rxResult.replaceChildren();
+  rxResult.hidden=true;
+  lastTurn = null;
   context = null;
   messages.replaceChildren();
   messages.hidden = true;
+  $("#recap").hidden = true;
   $("#welcome").hidden = false;
   message.value = "";
   message.focus();
@@ -280,8 +647,8 @@ $("#help").addEventListener("click", urgentHelp);
 $("#side-help").addEventListener("click", urgentHelp);
 $("#sources").addEventListener("click", () => {
   openInfo("Sources and limitations", [
-    "Nora Health is an educational PBL demo. Chat uses written rules and a small medicine library. It can miss warning signs and cannot assess whether an individual treatment is safe.",
-    "The reader uses bundled English OCR. Your images, prescription text and typed chats stay in this page’s session. If you choose the browser speech service, it may receive microphone audio."
+    "Nora Health is an educational PBL demo. Chat uses a local Qwen language model with built-in safety checks and a medicine library. AI replies can be inaccurate. It can miss warning signs and cannot assess whether an individual treatment is safe.",
+    "The reader uses bundled English OCR. Local mode processes messages on this computer. Optional Groq mode sends conversation context to Groq. Prescription images stay in this page. If you choose the browser speech service, it may receive microphone audio."
   ], [Nora.sources.emergency, Nora.sources.cold, Nora.sources.mood]);
 });
 
@@ -289,6 +656,16 @@ upload.addEventListener("change", () => {
   void readImage(upload.files[0]);
   upload.value = "";
 });
+rotateImage.addEventListener("click", () => {
+  turns = (turns + 1) % 4;
+  void recognizePhoto();
+});
+retryImage.addEventListener("click", () => { void recognizePhoto("contrast"); });
+
+scanRegion.addEventListener("click", () => { void recognizePhoto($("#region-ink").checked ? "ink" : "original", regionSelect.value); });
+originalImage.addEventListener("click", () => { void recognizePhoto(); });
+inkImage.addEventListener("click", () => { void recognizePhoto("ink"); });
+
 const drop = $("#drop");
 drop.addEventListener("dragover", event => {
   event.preventDefault();
@@ -316,7 +693,10 @@ $("#sample-image").addEventListener("click", () => {
   ["Paracetamol", "Cetirizine", "Omeprazole"].forEach((name, index) => {
     drawing.fillText(name, 48, 190 + index * 58);
   });
-  canvas.toBlob(blob => { void readImage(blob); }, "image/png");
+  pendingSample = canvas;
+  canvas.toBlob(blob => {
+    if (pendingSample === canvas) void readImage(blob);
+  }, "image/png");
 });
 $("#sample").addEventListener("click", () => {
   cancelOcr();
@@ -332,10 +712,19 @@ $("#rx-clear").addEventListener("click", () => {
   rxText.focus();
 });
 rxText.addEventListener("input", () => {
+  forgetReview();
+  rxResult.replaceChildren();
+  rxConfirm.checked = false;
   rxResult.hidden = true;
 });
 $("#rx-form").addEventListener("submit", event => {
   event.preventDefault();
+  if (ocrJob) return;
+  if (!rxReview.hidden && !rxConfirm.checked) {
+    ocrStatus.textContent = "Check the medicine names against the photo before continuing. Ask a pharmacist about anything unclear.";
+    rxConfirm.focus();
+    return;
+  }
   if (rxText.value.trim()) explainPrescription(rxText.value);
   else {
     ocrStatus.textContent = "Add a photo or paste prescription text first.";

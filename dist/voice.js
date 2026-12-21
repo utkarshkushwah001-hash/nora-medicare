@@ -163,14 +163,14 @@ globalThis.NoraVoice = {
           stop(errors[event.error] ?? "Voice input stopped. You can retry or keep typing.");
         }
       };
-      capture.onend = () => {
+      capture.onend = async () => {
         if (recognition !== capture) return;
         recognition = null;
         if (!transcript) {
           stop(errors["no-speech"]);
           return;
         }
-        speak(submit(transcript.slice(0, 2000)), run, onDevice, lang);
+        speak(await submit(transcript.slice(0, 2000)), run, onDevice, lang);
       };
 
       try {

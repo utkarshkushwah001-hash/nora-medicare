@@ -97,10 +97,11 @@ footer { display:flex; align-items:center; justify-content:space-between; gap:12
 .drop p,.hint { font-size:.87rem; }
 .drop.over { background:var(--accent); }
 #ocr-status:empty { display:none; }
-#preview { max-width:100%; max-height:180px; display:block; margin:12px auto; border-radius:var(--control); }
+#preview { max-width:100%; max-height:340px; object-fit:contain; display:block; margin:12px auto; border-radius:var(--control); }
 #rx-form { margin-top:12px; }
 .hint { margin:8px 0 12px; }
-.rx-actions { justify-content:flex-start; }
+.rx-actions { justify-content:flex-start; flex-wrap:wrap; }
+#image-actions:not([hidden]) { justify-content:center; }
 .rx-result { margin-top:20px; border-top:1px solid var(--rule); padding-top:16px; overflow-wrap:anywhere; }
 .rx-result .response { padding:12px; border-radius:var(--control); }
 .medicine { border-bottom:1px solid var(--rule); padding:12px 0; }
@@ -136,3 +137,5 @@ dialog form { margin-top:16px; display:flex; justify-content:flex-end; }
   .aside { display:block; }
   .aside-intro { border-radius:var(--radius) var(--radius) 0 0; border-bottom:1px solid var(--rule); }
 }
+
+#ocr-marked { white-space:pre-wrap; overflow-wrap:anywhere; }

@@ -1,11 +1,11 @@
 @echo off
-where py >nul 2>&1
+py -3 --version >nul 2>&1
 if not errorlevel 1 (
   py -3 "%~dp0start.py"
   if errorlevel 1 pause
   exit /b
 )
-where python >nul 2>&1
+python --version >nul 2>&1
 if not errorlevel 1 (
   python "%~dp0start.py"
   if errorlevel 1 pause

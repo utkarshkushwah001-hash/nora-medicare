@@ -32,6 +32,7 @@
         <div class="welcome-mark" data-icon="pulse"></div>
         <h1>How are you feeling?</h1>
         <p>Tell me what’s been going on, in your own words. Share only what you’re comfortable sharing.</p>
+        <button type="button" class="text-button" id="enable-cloud" hidden>Use Groq for this chat</button>
         <div class="prompts" aria-label="Example messages">
           <button type="button" data-prompt="I’m not feeling well."><span data-icon="pulse"></span>I feel unwell</button>
           <button type="button" data-prompt="I’ve been feeling low lately."><span data-icon="heart"></span>I’m feeling low</button>
@@ -39,11 +40,13 @@
         </div>
       </div>
       <div id="messages" class="messages" role="log" aria-label="Conversation" aria-live="polite" hidden></div>
+      <p id="cloud-notice" role="status" hidden>Groq is on. This chat can be sent to Groq. Start a new chat to return to local mode.</p>
       <form id="chat-form" class="composer">
         <label for="message" class="sr-only">Message Nora</label>
-        <textarea id="message" maxlength="2000" rows="2" placeholder="What’s been bothering you?"></textarea>
+        <textarea autocomplete="off" spellcheck="false" id="message" maxlength="2000" rows="2" placeholder="What’s been bothering you?"></textarea>
         <div class="composer-actions">
           <a href="#prescription" class="text-button"><span data-icon="clip"></span>Read a prescription</a>
+          <button type="button" id="recap" class="text-button" hidden>Recap chat</button>
           <div class="composer-controls">
             <button id="voice-toggle" class="text-button voice-button" type="button"><span data-icon="mic"></span><span id="voice-toggle-label">Voice chat</span></button>
             <button type="submit" class="primary">Send <span data-icon="send"></span></button>
@@ -53,20 +56,44 @@
       </form>
     </section>
     <section class="workspace reader" id="prescription" aria-labelledby="rx-title" hidden>
-      <div class="reader-header"><span class="welcome-mark" data-icon="file"></span><div><h1 id="rx-title">Prescription reader</h1><p>Upload a clear photo or paste the text to look up medicines.</p></div></div>
+      <div class="reader-header"><span class="welcome-mark" data-icon="file"></span><div><h1 id="rx-title">Prescription reader</h1><p>Review a prescription, medicine label or report. Photos stay on this device.</p></div></div>
       <div class="drop" id="drop">
         <span data-icon="upload"></span>
         <label for="photo">Choose a prescription image</label>
         <input id="photo" type="file" accept="image/png,image/jpeg,image/webp">
         <p>PNG, JPG or WebP, up to 10 MB</p>
         <button type="button" class="text-button" id="sample-image">Try a sample image</button>
-        <p id="ocr-status" role="status"></p>
       </div>
       <div id="image-container"></div>
+      <div id="image-actions" class="rx-actions" hidden>
+        <button type="button" class="text-button" id="rotate-image">Rotate 90° and reread</button>
+        <button type="button" class="text-button" id="original-image" hidden>Reread original</button>
+        <button type="button" class="text-button" id="ink-image">Enhance blue ink and reread</button>
+        <button type="button" class="text-button" id="retry-image">Reread with higher contrast</button>
+      </div>
+      <div id="ocr-focus" class="rx-actions" hidden>
+        <label for="ocr-region">Handwriting area</label>
+        <select id="ocr-region">
+          <option value="lower">Lower half</option>
+          <option value="right">Lower right</option>
+          <option value="middle">Middle of page</option>
+        </select>
+        <label><input type="checkbox" id="region-ink"> Enhance blue ink in this area</label>
+        <button type="button" class="text-button" id="scan-region">Read handwriting area</button>
+        <p class="hint">Handwriting and non-English text may be misread or omitted. This reader cannot verify prescriptions; ask the prescriber or pharmacist to confirm them.</p>
+      </div>
+      <button type="button" id="vision-check" class="text-button" hidden>Cross-check with local vision</button><p id="vision-note" role="status"></p>
+      <p id="ocr-status" role="status"></p>
+      <details id="ocr-review-lines" hidden>
+        <summary>Review handwriting and uncertain text</summary>
+        <p class="hint">[unclear] marks text the reader could not read confidently. [check …] marks numbers to verify. All lines are unverified, and some may be missing. Ask a pharmacist or prescriber to confirm unclear names or doses.</p>
+        <pre id="ocr-marked"></pre>
+      </details>
       <form id="rx-form">
         <div class="field-head"><label for="rx-text">Prescription text</label><button type="button" class="text-button" id="sample">Load sample</button></div>
-        <textarea id="rx-text" rows="5" maxlength="8000" placeholder="Paste your prescription text here…"></textarea>
-        <p class="hint">Check the extracted names against the original. Handwriting and photo quality can cause reading errors.</p>
+        <textarea autocomplete="off" spellcheck="false" id="rx-text" rows="5" maxlength="8000" placeholder="Paste your prescription text here…"></textarea>
+        <p class="hint">Compare the extracted text with the photo. Ask a pharmacist to verify any unclear name, strength or direction.</p>
+        <p id="rx-review" hidden><label><input id="rx-confirm" type="checkbox"> I checked every name, number and instruction against the original.</label></p>
         <div class="rx-actions"><button class="primary" type="submit" id="rx-submit">Explain medicines</button><button class="text-button" id="rx-clear" type="button">Clear</button></div>
       </form>
       <div id="rx-result" class="rx-result" aria-live="polite" hidden></div>
@@ -83,7 +110,7 @@
         <a href="#chat" id="medicine-shortcut"><span data-icon="pill"></span><span><b>Look up a medicine</b><small>See common uses and precautions</small></span></a>
         <button type="button" id="side-help"><span data-icon="alert"></span><span><b>Emergency signs</b></span></button>
       </section>
-      <p class="privacy"><span data-icon="lock"></span>Typed chats and prescription images stay in this browser session.</p>
+      <p class="privacy"><span data-icon="lock"></span>Local mode keeps typed chat on this device. AI can make mistakes. Verify medical advice with a clinician.</p>
     </aside>
   </div>
   <footer><span>Nora Health · PBL demo</span><button id="sources" type="button" class="text-button">Sources and limitations</button></footer>
